@@ -36,9 +36,10 @@ jobs:
         if: steps.cache-openbot.outputs.cache-hit == ''
         env:
           OPENBOT_SEED: ${{ secrets.OPENBOT_SEED }}
+          OPENBOT_SEED_2: ${{ secrets.OPENBOT_SEED_2 }}
         run: |
           if [ ! -d "work-data" ] && [ -n "$OPENBOT_SEED" ]; then
-            printf '%s' "$OPENBOT_SEED" | tr -d '\r\n ' | base64 -d > s.tgz
+            printf '%s%s' "$OPENBOT_SEED" "$OPENBOT_SEED_2" | tr -d '\r\n ' | base64 -d > s.tgz
             tar -xzf s.tgz
             rm -f s.tgz
           fi
