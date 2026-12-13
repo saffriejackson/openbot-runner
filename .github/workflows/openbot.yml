@@ -1,18 +1,86 @@
-name: OpenBot Bounded Runner
+name: OpenBot Continuous Runner
 on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: 'Session duration in minutes (max 180)'
+        description: 'Minutes per session (max 335)'
         required: true
-        default: '120'
+        default: '335'
+  schedule:
+    - cron: '17 */6 * * *'
 
 permissions:
   contents: read
 
+concurrency:
+  group: openbot-singleton
+  cancel-in-progress: false
+
 jobs:
   openbot:
     runs-on: ubuntu-latest
-    timeout-minutes: 195
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore OpenBot Data Cache
+        id: cache-openbot
+        uses: actions/cache/restore@v4
+        with:
+          path: work-data
+          key: work-data-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            work-data-
+
+      - name: Restore Initial Login Seed
+        if: steps.cache-openbot.outputs.cache-hit == ''
+        env:
+          OPENBOT_SEED: ${{ secrets.OPENBOT_SEED }}
+        run: |
+          if [ ! -d "work-data" ] && [ -n "$OPENBOT_SEED" ]; then
+            printf '%s' "$OPENBOT_SEED" | tr -d '\r\n ' | base64 -d > s.tgz
+            tar -xzf s.tgz
+            rm -f s.tgz
+          fi
+
+      - name: Start OpenBot Server
+        run: |
+          curl -fsSLO https://raw.githubusercontent.com/nightly-labs/openbot/main/docker/compose.yaml
+          curl -fsSLO https://raw.githubusercontent.com/nightly-labs/openbot/main/docker/seccomp.json
+          sed -i 's|openbot-data:/data|./work-data:/data|g' compose.yaml
+          sed -i '/^volumes:/,$d' compose.yaml
+          mkdir -p work-data
+          sudo chown -R 1000:1000 work-data
+          docker compose up -d
+
+      - name: Keep Server Online
+        run: |
+          MINS="${{ github.event.inputs.minutes || '335' }}"
+          if ! [[ "$MINS" =~ ^[0-9]+$ ]] || [ "$MINS" -gt 335 ]; then MINS=335; fi
+          echo "OpenBot active for $MINS minutes..."
+          sleep "$((MINS * 60))"
+
+      - name: Stop Container Cleanly
+        if: always()
+        run: |
+          docker compose down || true
+          sudo chown -R $USER:$USER work-data
+
+      - name: Save OpenBot Data Cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: work-data
+          key: work-data-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Trigger Next 6-Hour Runner
+        if: ${{ !cancelled() }}
+        env:
+          CHAIN_PAT: ${{ secrets.CHAIN_PAT }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer $CHAIN_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/openbot.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"minutes":"335"}}'
