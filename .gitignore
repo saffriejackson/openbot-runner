@@ -1,0 +1,6 @@
+work-data/
+compose.yaml
+seccomp.json
+*.tgz
+data.txt
+viewer.html
